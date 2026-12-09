@@ -24,7 +24,7 @@
 : "${_build_debug:=no}"
 
 _is_lto_kernel() {
-    [[ "$_use_llvm_lto" == "thin" || "$_use_llvm_lto" == "full" || "$_use_llvm_lto" == "thin-dist" ]]
+    [[ "$_use_llvm_lto" == "thin" || "$_use_llvm_lto" == "full" \vert{}\vert{} "$_use_llvm_lto" == "thin-dist" ]]
 }
 
 _pkgsuffix=base
@@ -41,23 +41,15 @@ url="https://vercel.app"
 license=('GPL-2.0-only')
 options=('!strip' '!debug' '!lto')
 makedepends=(
-    bc binutils cpio gettext glibc libelf libgcc openssl pahole perl python
+    bc binutils cpio git glibc libelf libgcc openssl pahole perl python
     rust rust-bindgen rust-src tar xxhash xz zlib zstd
     clang llvm lld
 )
 
-_raw="https://raw.githubusercontent.com"
-_patchsource="${_raw}/cachyos/kernel-patches/master/${_major}"
-
-# NOT: CachyOS kaynak arşivinin tam tag/release URL'sini kendi kaynağınıza göre kontrol edin
 source=(
-    "https://github.com/CachyOS/linux-cachyos/archive/refs/tags/${_srcname}.tar.gz"
-    "${_raw}/CachyOS/linux-cachyos/master/linux-cachyos/config"
-    "${_patchsource}/misc/dkms-clang.patch"
-    "${_patchsource}/sched/0001-bore-cachy.patch"
+    "https://github.com/CachyOS/linux/releases/download/${_srcname}/${_srcname}.tar.gz"
 )
-
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP')
 
 BUILD_FLAGS=(
     CC=clang
@@ -72,17 +64,39 @@ export KBUILD_BUILD_TIMESTAMP="$(date -Ru${SOURCE_DATE_EPOCH:+d @$SOURCE_DATE_EP
 
 _die() { error "$@"; exit 1; }
 
+_fetch_cachy_extras() {
+    local fetch_dir="$srcdir/_cachy_fetch"
+    local cfg_repo="https://github.com/CachyOS/linux-cachyos.git"
+    local patch_repo="https://github.com/CachyOS/kernel-patches.git"
+
+    rm -rf "$fetch_dir"
+    mkdir -p "$fetch_dir"
+
+    echo "Fetching CachyOS config..."
+    git clone --depth 1 --filter=blob:none --sparse "$cfg_repo" "$fetch_dir/linux-cachyos"
+    git -C "$fetch_dir/linux-cachyos" sparse-checkout set --no-cone "linux-cachyos/config"
+
+    echo "Fetching CachyOS patches for ${_major}..."
+    git clone --depth 1 --filter=blob:none --sparse "$patch_repo" "$fetch_dir/kernel-patches"
+    git -C "$fetch_dir/kernel-patches" sparse-checkout set --no-cone \
+        "${_major}/misc/dkms-clang.patch" \
+        "${_major}/sched/0001-bore-cachy.patch"
+
+    cp "$fetch_dir/linux-cachyos/linux-cachyos/config" "$srcdir/config"
+    cp "$fetch_dir/kernel-patches/${_major}/misc/dkms-clang.patch" "$srcdir/dkms-clang.patch"
+    cp "$fetch_dir/kernel-patches/${_major}/sched/0001-bore-cachy.patch" "$srcdir/0001-bore-cachy.patch"
+}
+
 prepare() {
+    _fetch_cachy_extras
+
     cd "$srcdir/$_srcname"
 
     echo "-$pkgrel" > localversion.10-pkgrel
     echo "-$_pkgsuffix" > localversion.20-pkgname
 
-    local item patch_file
-    for item in "${source[@]}"; do
-        patch_file="${item%%::*}"
-        patch_file="${patch_file##*/}"
-        [[ "$patch_file" == *.patch ]] || continue
+    local patch_file
+    for patch_file in dkms-clang.patch 0001-bore-cachy.patch; do
         echo "Applying patch $patch_file..."
         patch -Np1 < "$srcdir/$patch_file"
     done
@@ -120,14 +134,14 @@ prepare() {
         -m NET_SCH_FQ_CODEL -e NET_SCH_FQ \
         -d DEFAULT_FQ_CODEL -e DEFAULT_FQ
 
-    # Boyutu küçültmek ve derlemeyi hızlandırmak için gereksiz debug/eski sürücüler
+    # 100 MB siniri ve derleme hizi icin gereksiz debug/eski suruculeri kapat
     scripts/config -d DEBUG_KERNEL -d DEBUG_INFO -d DEBUG_INFO_BTF -d DEBUG_INFO_REDUCED
     scripts/config -d INFINIBAND -d ISDN -d HAMRADIO -d COMEDI
 
     make "${BUILD_FLAGS[@]}" prepare
     yes "" | make "${BUILD_FLAGS[@]}" olddefconfig >/dev/null
     make -s kernelrelease > version
-    echo "Prepared $pkgbase version $(<version)"
+    echo "Prepared $pkgbase version$(<version)"
 }
 
 build() {
@@ -153,7 +167,7 @@ _package() {
     local modulesdir="$pkgdir/usr/lib/modules/$(<version)"
 
     install -Dm644 "$(make -s image_name)" "$modulesdir/vmlinuz"
-    echo "$pkgbase" | install -Dm644 /dev/stdin "$modulesdir/pkgbase"
+    echo "$pkgbase" \vert{} install -Dm644 /dev/stdin "$modulesdir/pkgbase"
 
     ZSTD_CLEVEL=19 make "${BUILD_FLAGS[@]}" INSTALL_MOD_PATH="$pkgdir/usr" INSTALL_MOD_STRIP=1 \
         DEPMOD=/doesnt/exist modules_install
@@ -166,7 +180,7 @@ _package-headers() {
     depends=(binutils glibc libelf libgcc openssl pahole xxhash zlib zstd "${pkgbase}" clang llvm lld)
     provides=('linux-headers' 'LINUX-HEADERS')
 
-    cd "$srcdir/$_srcname"
+    cd "${_srcname}"
     local builddir="$pkgdir/usr/lib/modules/$(<version)/build"
 
     install -Dt "$builddir" -m644 .config Makefile Module.symvers System.map localversion.* version vmlinux
@@ -189,22 +203,9 @@ _package-headers() {
 
     for arch in "$builddir"/arch/*/; do
         [[ "$arch" == */x86/ ]] && continue
-        rm -rf "$arch"
+        rm -r "$arch"
     done
 
     rm -rf "$builddir/Documentation"
     find -L "$builddir" -type l -delete
-    find "$builddir" -type f -name '*.o' -delete
-    strip -v ${STRIP_STATIC:-} "$builddir/vmlinux"
-
-    mkdir -p "$pkgdir/usr/src"
-    ln -sr "$builddir" "$pkgdir/usr/src/$pkgbase"
-}
-
-pkgname=("$pkgbase" "$pkgbase-headers")
-for _p in "${pkgname[@]}"; do
-    eval "package_${_p}() {
-        $(declare -f "_package${_p#$pkgbase}")
-        _package${_p#$pkgbase}
-    }"
-done
+    find "$builddir" -type f -name '*.o' -
