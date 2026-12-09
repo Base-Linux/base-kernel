@@ -84,25 +84,28 @@ jobs:
           cd /storage
           git lfs install
           git lfs track "*.pkg.tar.zst"
-paketleri 
-          for pkgfile in /out/*.pkg.tar.zst; do
-            BASE_NAME=$(basename "$pkgfile" | sed -E 's/-[0-9]+\.[0-9]+\.[0-9]+-.*//')
-            rm -f "/storage/${BASE_NAME}-"[0-9]*.pkg.tar.zst
-            cp -f "$pkgfile" "/storage/"
-          done
+
+          rm -f /storage/*.pkg.tar.zst
+          cp -f /out/*.pkg.tar.zst /storage/
 
           ls -lh /storage/*.pkg.tar.zst
 
+          rm -f "base-${{ matrix.arch }}.db"* "base-${{ matrix.arch }}.files"*
           repo-add -R "base-${{ matrix.arch }}.db.tar.gz" /storage/*.pkg.tar.zst
 
-          rm -f "base-${{ matrix.arch }}.db" "base-${{ matrix.arch }}.files"
           cp "base-${{ matrix.arch }}.db.tar.gz" "base-${{ matrix.arch }}.db"
           cp "base-${{ matrix.arch }}.files.tar.gz" "base-${{ matrix.arch }}.files"
 
           git add .gitattributes .
-          git commit -m "Update linux-base kernel (${{ matrix.arch }}) via breakc" || exit 0
+          if git diff --cached --quiet; then
+            echo "Degisiklik yok, commit atlandi."
+            exit 0
+          fi
+
+          git commit -m "Update linux-base kernel (${{ matrix.arch }}) via breakc"
 
           for i in {1..5}; do
             git pull --rebase origin main && git push origin main && break
             sleep 3
           done
+```[cite: 1]
