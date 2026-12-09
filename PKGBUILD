@@ -49,13 +49,16 @@ makedepends=(
 )
 
 
-_patchsource="https://githubusercontent.com{_major}"
+_gh="github.com"
+_raw="https://githubusercontent.com"
+_patchsource="https://${_raw}/cachyos/kernel-patches/master/${_major}"
 source=(
-    "https://github.com{_srcname}/${_srcname}.tar.gz"
-    "https://githubusercontent.com"
+    "https://${_gh}/CachyOS/linux/releases/download/${_srcname}/${_srcname}.tar.gz"
+    "https://${_raw}/CachyOS/linux-cachyos/master/linux-cachyos/config"
     "${_patchsource}/misc/dkms-clang.patch"
     "${_patchsource}/sched/0001-bore-cachy.patch"
 )
+
 sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 BUILD_FLAGS=(
