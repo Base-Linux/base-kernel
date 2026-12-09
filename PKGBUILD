@@ -48,7 +48,6 @@ makedepends=(
   clang llvm lld
 )
 
-
 _gh="github.com"
 _raw="https://githubusercontent.com"
 _patchsource="https://${_raw}/cachyos/kernel-patches/master/${_major}"
