@@ -24,7 +24,7 @@
 : "${_build_debug:=no}"
 
 _is_lto_kernel() {
-    [[ "$_use_llvm_lto" == "thin" || "$_use_llvm_lto" == "full" \vert{}\vert{} "$_use_llvm_lto" == "thin-dist" ]]
+    [[ "$_use_llvm_lto" == "thin" || "$_use_llvm_lto" == "full" || "$_use_llvm_lto" == "thin-dist" ]]
 }
 
 _pkgsuffix=base
