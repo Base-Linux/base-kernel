@@ -141,7 +141,7 @@ prepare() {
     make "${BUILD_FLAGS[@]}" prepare
     yes "" | make "${BUILD_FLAGS[@]}" olddefconfig >/dev/null
     make -s kernelrelease > version
-    echo "Prepared $pkgbase version$(<version)"
+    echo "Prepared $pkgbase version $(<version)"
 }
 
 build() {
@@ -167,7 +167,7 @@ _package() {
     local modulesdir="$pkgdir/usr/lib/modules/$(<version)"
 
     install -Dm644 "$(make -s image_name)" "$modulesdir/vmlinuz"
-    echo "$pkgbase" \vert{} install -Dm644 /dev/stdin "$modulesdir/pkgbase"
+    echo "$pkgbase" | install -Dm644 /dev/stdin "$modulesdir/pkgbase"
 
     ZSTD_CLEVEL=19 make "${BUILD_FLAGS[@]}" INSTALL_MOD_PATH="$pkgdir/usr" INSTALL_MOD_STRIP=1 \
         DEPMOD=/doesnt/exist modules_install
@@ -180,7 +180,7 @@ _package-headers() {
     depends=(binutils glibc libelf libgcc openssl pahole xxhash zlib zstd "${pkgbase}" clang llvm lld)
     provides=('linux-headers' 'LINUX-HEADERS')
 
-    cd "${_srcname}"
+    cd "$srcdir/$_srcname"
     local builddir="$pkgdir/usr/lib/modules/$(<version)/build"
 
     install -Dt "$builddir" -m644 .config Makefile Module.symvers System.map localversion.* version vmlinux
@@ -208,4 +208,17 @@ _package-headers() {
 
     rm -rf "$builddir/Documentation"
     find -L "$builddir" -type l -delete
-    find "$builddir" -type f -name '*.o' -
+    find "$builddir" -type f -name '*.o' -delete
+    strip -v ${STRIP_STATIC:-} "$builddir/vmlinux"
+
+    mkdir -p "$pkgdir/usr/src"
+    ln -sr "$builddir" "$pkgdir/usr/src/$pkgbase"
+}
+
+pkgname=("$pkgbase" "$pkgbase-headers")
+for _p in "${pkgname[@]}"; do
+    eval "package_${_p}() {
+        $(declare -f "_package${_p#$pkgbase}")
+        _package${_p#$pkgbase}
+    }"
+done
