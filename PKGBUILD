@@ -127,14 +127,12 @@ prepare() {
     scripts/config -d CC_OPTIMIZE_FOR_PERFORMANCE -e CC_OPTIMIZE_FOR_PERFORMANCE_O3
     scripts/config -d TRANSPARENT_HUGEPAGE_MADVISE -e TRANSPARENT_HUGEPAGE_ALWAYS
 
-    # TCP BBRv3 ve FQ ayarları
     scripts/config -m TCP_CONG_CUBIC -d DEFAULT_CUBIC \
         -e TCP_CONG_BBR -e DEFAULT_BBR \
         --set-str DEFAULT_TCP_CONG bbr \
         -m NET_SCH_FQ_CODEL -e NET_SCH_FQ \
         -d DEFAULT_FQ_CODEL -e DEFAULT_FQ
 
-    # 100 MB siniri ve derleme hizi icin gereksiz debug/eski suruculeri kapat
     scripts/config -d DEBUG_KERNEL -d DEBUG_INFO -d DEBUG_INFO_BTF -d DEBUG_INFO_REDUCED
     scripts/config -d INFINIBAND -d ISDN -d HAMRADIO -d COMEDI
 
