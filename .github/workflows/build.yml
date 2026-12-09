@@ -31,7 +31,7 @@ jobs:
         run: |
           pacman-key --init
           pacman-key --populate archlinux
-          pacman -Syu --noconfirm git sudo base-devel bc cpio gettext libelf pahole perl python rust rust-bindgen rust-src tar xxhash xz zlib zstd clang llvm lld
+          pacman -Syu --noconfirm git git-lfs sudo base-devel bc cpio gettext libelf pahole perl python rust rust-bindgen rust-src tar xxhash xz zlib zstd clang llvm lld
           pacman -Scc --noconfirm
 
       - name: Linux-Base Cekirdegini Derle ve Depoya Yukle
@@ -40,8 +40,10 @@ jobs:
           TARGET_REPO: Base-Linux/base-${{ matrix.arch }}
           _BASE_ARCH: ${{ matrix.arch }}
         run: |
+          set -euo pipefail
           export GIT_TERMINAL_PROMPT=0
           HOST="github.com"
+
           git clone --depth 1 "https://x-access-token:${GH_TOKEN}@${HOST}/${TARGET_REPO}.git" /storage
           mkdir -p /out /build
 
@@ -57,19 +59,22 @@ jobs:
           cd /build
 
           UPSTREAM_VER=$(grep -E '^_major=|^_minor=' PKGBUILD | awk -F= '{print $2}' | paste -sd.)
-          if ls "/storage/linux-base-${UPSTREAM_VER}-"*.pkg.tar.zst 1> /dev/null 2>&1; then
-            echo "GUNCEL: linux-base ($UPSTREAM_VER)"
+          PKGREL_VER=$(grep -E '^pkgrel=' PKGBUILD | head -n1 | awk -F= '{print $2}')
+          if ls "/storage/linux-base-${UPSTREAM_VER}-${PKGREL_VER}-"*.pkg.tar.zst 1> /dev/null 2>&1; then
+            echo "GUNCEL: linux-base (${UPSTREAM_VER}-${PKGREL_VER})"
             exit 0
           fi
 
           chown -R builder:builder /build /home/builder
-          su builder -c "TMPDIR=/home/builder/tmp _BASE_ARCH=${{ matrix.arch }} makepkg -s --noconfirm --nocheck --skippgpcheck"
+          su builder -c "cd /build && TMPDIR=/home/builder/tmp _BASE_ARCH=${{ matrix.arch }} makepkg -s --noconfirm --nocheck --skippgpcheck"
 
-          ls -lh *.pkg.tar.zst
-          find . -maxdepth 1 -name "*.pkg.tar.zst" -size -98M -exec cp {} /out/ \;
+          echo "=== URETILEN PAKETLER ==="
+          ls -lh /build/*.pkg.tar.zst
 
-          if ! ls /out/linux-base-*.pkg.tar.zst 1> /dev/null 2>&1; then
-            echo "HATA: linux-base paketi olusmadi veya 98MB sinirini asti!"
+          cp -f /build/*.pkg.tar.zst /out/
+
+          if ! ls /out/linux-base-[0-9]*.pkg.tar.zst 1> /dev/null 2>&1; then
+            echo "HATA: linux-base ana paketi olusmadi!"
             exit 1
           fi
 
@@ -77,19 +82,24 @@ jobs:
           git config --global user.email "comp@base-os.vercel.app"
 
           cd /storage
+          git lfs install
+          git lfs track "*.pkg.tar.zst"
+paketleri 
           for pkgfile in /out/*.pkg.tar.zst; do
-            BASE_NAME=$(basename "$pkgfile" | sed -E 's/-[0-9].*//')
-            rm -f "/storage/${BASE_NAME}-"*.pkg.tar.zst
-            cp "$pkgfile" "/storage/"
+            BASE_NAME=$(basename "$pkgfile" | sed -E 's/-[0-9]+\.[0-9]+\.[0-9]+-.*//')
+            rm -f "/storage/${BASE_NAME}-"[0-9]*.pkg.tar.zst
+            cp -f "$pkgfile" "/storage/"
           done
 
-          repo-add "base-${{ matrix.arch }}.db.tar.gz" *.pkg.tar.zst
+          ls -lh /storage/*.pkg.tar.zst
+
+          repo-add -R "base-${{ matrix.arch }}.db.tar.gz" /storage/*.pkg.tar.zst
 
           rm -f "base-${{ matrix.arch }}.db" "base-${{ matrix.arch }}.files"
           cp "base-${{ matrix.arch }}.db.tar.gz" "base-${{ matrix.arch }}.db"
           cp "base-${{ matrix.arch }}.files.tar.gz" "base-${{ matrix.arch }}.files"
 
-          git add .
+          git add .gitattributes .
           git commit -m "Update linux-base kernel (${{ matrix.arch }}) via breakc" || exit 0
 
           for i in {1..5}; do
