@@ -45,8 +45,9 @@ options=('!strip' '!debug' '!lto')
 makedepends=(
   bc binutils cpio gettext glibc libelf libgcc openssl pahole perl python
   rust rust-bindgen rust-src tar xxhash xz zlib zstd
-  clang llvm lld 'pahole>=1:1.32-2'
+  clang llvm lld
 )
+
 
 _patchsource="https://githubusercontent.com{_major}"
 source=(
