@@ -1,5 +1,6 @@
 # Maintainer: breakc (BreakCompiler) <comp@base-os.vercel.app>
 
+: "${_BASE_ARCH:=v3}"
 : "${_cachy_config:=yes}"
 : "${_cpusched:=bore}"
 : "${_makenconfig:=no}"
@@ -23,36 +24,35 @@
 : "${_build_debug:=no}"
 
 _is_lto_kernel() {
-    [[ "$_use_llvm_lto" = "thin" || "$_use_llvm_lto" = "full" || "$_use_llvm_lto" = "thin-dist" ]]
-    return $?
+    [[ "$_use_llvm_lto" == "thin" || "$_use_llvm_lto" == "full" || "$_use_llvm_lto" == "thin-dist" ]]
 }
 
 _pkgsuffix=base
 pkgbase="linux-$_pkgsuffix"
 _major=7.3
 _minor=8
-pkgver=${_major}.${_minor}
+pkgver="${_major}.${_minor}"
 _tagrel=1
 pkgrel=1
-_srcname=cachyos-${_major}.${_minor}-${_tagrel}
-pkgdesc="Linux BORE + Clang ThinLTO + BBRv3 + 1000Hz Base OS Kernel [x86-64-${_BASE_ARCH:-v3}]"
-_kernver="$pkgver-$pkgrel"
-_kernuname="${pkgver}-${_pkgsuffix}"
+_srcname="cachyos-${_major}.${_minor}-${_tagrel}"
+pkgdesc="Linux BORE + Clang ThinLTO + BBRv3 + 1000Hz Base OS Kernel [x86-64-${_BASE_ARCH}]"
 arch=('x86_64')
 url="https://vercel.app"
 license=('GPL-2.0-only')
 options=('!strip' '!debug' '!lto')
 makedepends=(
-  bc binutils cpio gettext glibc libelf libgcc openssl pahole perl python
-  rust rust-bindgen rust-src tar xxhash xz zlib zstd
-  clang llvm lld
+    bc binutils cpio gettext glibc libelf libgcc openssl pahole perl python
+    rust rust-bindgen rust-src tar xxhash xz zlib zstd
+    clang llvm lld
 )
 
-_raw=$(raw.githubusercontent.com)
-_patchsource="https://${_raw}/cachyos/kernel-patches/master/${_major}"
+_raw="https://raw.githubusercontent.com"
+_patchsource="${_raw}/cachyos/kernel-patches/master/${_major}"
+
+# NOT: CachyOS kaynak arşivinin tam tag/release URL'sini kendi kaynağınıza göre kontrol edin
 source=(
-    "https://github.com{_srcname}/${_srcname}.tar.gz"
-    "https://${_raw}/CachyOS/linux-cachyos/master/linux-cachyos/config"
+    "https://github.com/CachyOS/linux-cachyos/archive/refs/tags/${_srcname}.tar.gz"
+    "${_raw}/CachyOS/linux-cachyos/master/linux-cachyos/config"
     "${_patchsource}/misc/dkms-clang.patch"
     "${_patchsource}/sched/0001-bore-cachy.patch"
 )
@@ -70,71 +70,86 @@ export KBUILD_BUILD_HOST=base-os
 export KBUILD_BUILD_USER="$pkgbase"
 export KBUILD_BUILD_TIMESTAMP="$(date -Ru${SOURCE_DATE_EPOCH:+d @$SOURCE_DATE_EPOCH})"
 
-_die() { error "$@" ; exit 1; }
+_die() { error "$@"; exit 1; }
 
 prepare() {
-    cd "$_srcname"
+    cd "$srcdir/$_srcname"
 
     echo "-$pkgrel" > localversion.10-pkgrel
-    echo "${pkgbase#linux}" > localversion.20-pkgname
+    echo "-$_pkgsuffix" > localversion.20-pkgname
 
-    local src
-    for patch in "${source[@]}"; do
-        patch="${patch%%::*}"
-        src="${patch##*/}"
-        [[ $src = *.patch ]] || continue
-        echo "Applying patch $src..."
-        patch -Np1 < "../$src"
+    local item patch_file
+    for item in "${source[@]}"; do
+        patch_file="${item%%::*}"
+        patch_file="${patch_file##*/}"
+        [[ "$patch_file" == *.patch ]] || continue
+        echo "Applying patch $patch_file..."
+        patch -Np1 < "$srcdir/$patch_file"
     done
 
-    cp ../config .config
+    cp "$srcdir/config" .config
 
-    MARCH="${_processor_opt^^}"
-    case "$MARCH" in
-        GENERIC_V[1-4]) scripts/config -e GENERIC_CPU -d MZEN4 -d X86_NATIVE_CPU \
-            --set-val X86_64_VERSION "${MARCH//GENERIC_V}";;
-        ZEN4) scripts/config -d GENERIC_CPU -e MZEN4 -d X86_NATIVE_CPU;;
-        NATIVE) scripts/config -d GENERIC_CPU -d MZEN4 -e X86_NATIVE_CPU;;
+    local march="${_processor_opt^^}"
+    case "$march" in
+        GENERIC_V[1-4])
+            scripts/config -e GENERIC_CPU -d MZEN4 -d X86_NATIVE_CPU \
+                --set-val X86_64_VERSION "${march#GENERIC_V}"
+            ;;
+        ZEN4)
+            scripts/config -d GENERIC_CPU -e MZEN4 -d X86_NATIVE_CPU
+            ;;
+        NATIVE)
+            scripts/config -d GENERIC_CPU -d MZEN4 -e X86_NATIVE_CPU
+            ;;
     esac
 
     scripts/config -e CACHY
     scripts/config -e SCHED_BORE
     scripts/config -e LTO_CLANG_THIN
     scripts/config -d HZ_300 -e "HZ_${_HZ_ticks}" --set-val HZ "${_HZ_ticks}"
-    scripts/config -d HZ_PERIODIC -d NO_HZ_IDLE -d CONTEXT_TRACKING_FORCE -e NO_HZ_FULL_NODEF -e NO_HZ_FULL -e NO_HZ -e NO_HZ_COMMON -e CONTEXT_TRACKING
+    scripts/config -d HZ_PERIODIC -d NO_HZ_IDLE -d CONTEXT_TRACKING_FORCE \
+        -e NO_HZ_FULL_NODEF -e NO_HZ_FULL -e NO_HZ -e NO_HZ_COMMON -e CONTEXT_TRACKING
     scripts/config -e PREEMPT -d PREEMPT_LAZY
     scripts/config -d CC_OPTIMIZE_FOR_PERFORMANCE -e CC_OPTIMIZE_FOR_PERFORMANCE_O3
     scripts/config -d TRANSPARENT_HUGEPAGE_MADVISE -e TRANSPARENT_HUGEPAGE_ALWAYS
 
-    # TCP BBRv3
-    scripts/config -m TCP_CONG_CUBIC -d DEFAULT_CUBIC -e TCP_CONG_BBR -e DEFAULT_BBR \
-        --set-str DEFAULT_TCP_CONG bbr -m NET_SCH_FQ_CODEL -e NET_SCH_FQ \
-        -d CONFIG_DEFAULT_FQ_CODEL -e CONFIG_DEFAULT_FQ
+    # TCP BBRv3 ve FQ ayarları
+    scripts/config -m TCP_CONG_CUBIC -d DEFAULT_CUBIC \
+        -e TCP_CONG_BBR -e DEFAULT_BBR \
+        --set-str DEFAULT_TCP_CONG bbr \
+        -m NET_SCH_FQ_CODEL -e NET_SCH_FQ \
+        -d DEFAULT_FQ_CODEL -e DEFAULT_FQ
 
-    # 100MB GitHub limitini asmamak ve derlemeyi hizlandirmak icin gereksiz debug/eski suruculeri kapat
+    # Boyutu küçültmek ve derlemeyi hızlandırmak için gereksiz debug/eski sürücüler
     scripts/config -d DEBUG_KERNEL -d DEBUG_INFO -d DEBUG_INFO_BTF -d DEBUG_INFO_REDUCED
     scripts/config -d INFINIBAND -d ISDN -d HAMRADIO -d COMEDI
 
     make "${BUILD_FLAGS[@]}" prepare
-    yes "" | make "${BUILD_FLAGS[@]}" config >/dev/null
+    yes "" | make "${BUILD_FLAGS[@]}" olddefconfig >/dev/null
     make -s kernelrelease > version
     echo "Prepared $pkgbase version $(<version)"
 }
 
 build() {
-    cd "$_srcname"
+    cd "$srcdir/$_srcname"
     make "${BUILD_FLAGS[@]}" -j"$(nproc)" all
 }
 
 _package() {
     pkgdesc="The $pkgdesc"
     depends=('coreutils' 'kmod' 'initramfs')
-    optdepends=('wireless-regdb: to set the correct wireless channels of your country'
-                'linux-firmware: firmware images needed for some devices'
-                'scx-scheds: to use sched-ext schedulers')
-    provides=('linux' 'VIRTUALBOX-GUEST-MODULES' 'WIREGUARD-MODULE' 'KSMBD-MODULE' 'V4L2LOOPBACK-MODULE' 'NTSYNC-MODULE' 'VHBA-MODULE' 'ADIOS-MODULE')
+    optdepends=(
+        'wireless-regdb: to set the correct wireless channels of your country'
+        'linux-firmware: firmware images needed for some devices'
+        'scx-scheds: to use sched-ext schedulers'
+    )
+    provides=(
+        'linux' 'VIRTUALBOX-GUEST-MODULES' 'WIREGUARD-MODULE'
+        'KSMBD-MODULE' 'V4L2LOOPBACK-MODULE' 'NTSYNC-MODULE'
+        'VHBA-MODULE' 'ADIOS-MODULE'
+    )
 
-    cd "$_srcname"
+    cd "$srcdir/$_srcname"
     local modulesdir="$pkgdir/usr/lib/modules/$(<version)"
 
     install -Dm644 "$(make -s image_name)" "$modulesdir/vmlinuz"
@@ -151,7 +166,7 @@ _package-headers() {
     depends=(binutils glibc libelf libgcc openssl pahole xxhash zlib zstd "${pkgbase}" clang llvm lld)
     provides=('linux-headers' 'LINUX-HEADERS')
 
-    cd "${_srcname}"
+    cd "$srcdir/$_srcname"
     local builddir="$pkgdir/usr/lib/modules/$(<version)/build"
 
     install -Dt "$builddir" -m644 .config Makefile Module.symvers System.map localversion.* version vmlinux
@@ -173,14 +188,14 @@ _package-headers() {
     make INSTALL_MOD_PATH="$pkgdir/usr" vdso_install link=
 
     for arch in "$builddir"/arch/*/; do
-        [[ $arch = */x86/ ]] && continue
-        rm -r "$arch"
+        [[ "$arch" == */x86/ ]] && continue
+        rm -rf "$arch"
     done
 
     rm -rf "$builddir/Documentation"
     find -L "$builddir" -type l -delete
     find "$builddir" -type f -name '*.o' -delete
-    strip -v $STRIP_STATIC "$builddir/vmlinux"
+    strip -v ${STRIP_STATIC:-} "$builddir/vmlinux"
 
     mkdir -p "$pkgdir/usr/src"
     ln -sr "$builddir" "$pkgdir/usr/src/$pkgbase"
@@ -188,8 +203,8 @@ _package-headers() {
 
 pkgname=("$pkgbase" "$pkgbase-headers")
 for _p in "${pkgname[@]}"; do
-    eval "package_$_p() {
-    $(declare -f "_package${_p#$pkgbase}")
-    _package${_p#$pkgbase}
+    eval "package_${_p}() {
+        $(declare -f "_package${_p#$pkgbase}")
+        _package${_p#$pkgbase}
     }"
 done
