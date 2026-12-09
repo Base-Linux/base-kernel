@@ -1,0 +1,98 @@
+name: BreakC Base-Kernel Compiler
+
+on:
+  push:
+    paths: ['PKGBUILD']
+  workflow_dispatch:
+  schedule:
+    - cron: '30 21 * * *'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-kernel:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+      options: --privileged
+
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [v2, v3, v4]
+
+    steps:
+      - name: Repoyu Cek
+        uses: actions/checkout@v4
+
+      - name: Sistemi Guncelle ve Clang/Rust Cekirdek Araclarini Kur
+        run: |
+          pacman-key --init
+          pacman-key --populate archlinux
+          pacman -Syu --noconfirm git sudo base-devel bc cpio gettext libelf pahole perl python rust rust-bindgen rust-src tar xxhash xz zlib zstd clang llvm lld
+          pacman -Scc --noconfirm
+
+      - name: Linux-Base Cekirdegini Derle ve Depoya Yukle
+        env:
+          GH_TOKEN: ${{ secrets.BREAKC_TOKEN }}
+          TARGET_REPO: Base-Linux/base-${{ matrix.arch }}
+          _BASE_ARCH: ${{ matrix.arch }}
+        run: |
+          export GIT_TERMINAL_PROMPT=0
+          HOST="github.com"
+          git clone --depth 1 "https://x-access-token:${GH_TOKEN}@${HOST}/${TARGET_REPO}.git" /storage
+          mkdir -p /out /build
+
+          printf '\nPACKAGER="breakc (BreakCompiler) <comp@base-os.vercel.app>"\n' >> /etc/makepkg.conf
+
+          useradd -m builder
+          echo "builder ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
+          mkdir -p /home/builder/tmp
+          chmod 1777 /tmp /var/tmp /home/builder/tmp
+          chmod 777 /out
+
+          cp -r "$GITHUB_WORKSPACE"/* /build/
+          cd /build
+
+          UPSTREAM_VER=$(grep -E '^_major=|^_minor=' PKGBUILD | awk -F= '{print $2}' | paste -sd.)
+          if ls "/storage/linux-base-${UPSTREAM_VER}-"*.pkg.tar.zst 1> /dev/null 2>&1; then
+            echo "GUNCEL: linux-base ($UPSTREAM_VER)"
+            exit 0
+          fi
+
+          chown -R builder:builder /build /home/builder
+          su builder -c "TMPDIR=/home/builder/tmp _BASE_ARCH=${{ matrix.arch }} makepkg -s --noconfirm --nocheck --skippgpcheck"
+
+          ls -lh *.pkg.tar.zst
+          find . -maxdepth 1 -name "*.pkg.tar.zst" -size -98M -exec cp {} /out/ \;
+
+          if ! ls /out/linux-base-*.pkg.tar.zst 1> /dev/null 2>&1; then
+            echo "HATA: linux-base paketi olusmadi veya 98MB sinirini asti!"
+            exit 1
+          fi
+
+          git config --global user.name "breakc"
+          git config --global user.email "comp@base-os.vercel.app"
+
+          cd /storage
+          for pkgfile in /out/*.pkg.tar.zst; do
+            BASE_NAME=$(basename "$pkgfile" | sed -E 's/-[0-9].*//')
+            rm -f "/storage/${BASE_NAME}-"*.pkg.tar.zst
+            cp "$pkgfile" "/storage/"
+          done
+
+          repo-add "base-${{ matrix.arch }}.db.tar.gz" *.pkg.tar.zst
+
+          rm -f "base-${{ matrix.arch }}.db" "base-${{ matrix.arch }}.files"
+          cp "base-${{ matrix.arch }}.db.tar.gz" "base-${{ matrix.arch }}.db"
+          cp "base-${{ matrix.arch }}.files.tar.gz" "base-${{ matrix.arch }}.files"
+
+          git add .
+          git commit -m "Update linux-base kernel (${{ matrix.arch }}) via breakc" || exit 0
+
+          for i in {1..5}; do
+            git pull --rebase origin main && git push origin main && break
+            sleep 3
+          done
