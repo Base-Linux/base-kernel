@@ -93,8 +93,8 @@ jobs:
           rm -f "base-${{ matrix.arch }}.db"* "base-${{ matrix.arch }}.files"*
           repo-add -R "base-${{ matrix.arch }}.db.tar.gz" /storage/*.pkg.tar.zst
 
-          cp "base-${{ matrix.arch }}.db.tar.gz" "base-${{ matrix.arch }}.db"
-          cp "base-${{ matrix.arch }}.files.tar.gz" "base-${{ matrix.arch }}.files"
+          cp -f "base-${{ matrix.arch }}.db.tar.gz" "base-${{ matrix.arch }}.db"
+          cp -f "base-${{ matrix.arch }}.files.tar.gz" "base-${{ matrix.arch }}.files"
 
           git add .gitattributes .
           if git diff --cached --quiet; then
