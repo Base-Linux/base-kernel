@@ -11,6 +11,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
+permissions:
+  contents: write
+
 jobs:
   build-kernel:
     runs-on: ubuntu-latest
@@ -31,20 +34,17 @@ jobs:
         run: |
           pacman-key --init
           pacman-key --populate archlinux
-          pacman -Syu --noconfirm git git-lfs sudo base-devel bc cpio gettext libelf pahole perl python rust rust-bindgen rust-src tar xxhash xz zlib zstd clang llvm lld
+          pacman -Syu --noconfirm git github-cli sudo base-devel bc cpio gettext libelf pahole perl python rust rust-bindgen rust-src tar xxhash xz zlib zstd clang llvm lld
           pacman -Scc --noconfirm
 
-      - name: Linux-Base Cekirdegini Derle ve Depoya Yukle
+      - name: Linux-Base Cekirdegini Derle ve Release'e Yukle
         env:
           GH_TOKEN: ${{ secrets.BREAKC_TOKEN }}
-          TARGET_REPO: Base-Linux/base-${{ matrix.arch }}
           _BASE_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           export GIT_TERMINAL_PROMPT=0
-          HOST="github.com"
 
-          git clone --depth 1 "https://x-access-token:${GH_TOKEN}@${HOST}/${TARGET_REPO}.git" /storage
           mkdir -p /out /build
 
           printf '\nPACKAGER="breakc (BreakCompiler) <comp@base-os.vercel.app>"\n' >> /etc/makepkg.conf
@@ -60,8 +60,10 @@ jobs:
 
           UPSTREAM_VER=$(grep -E '^_major=|^_minor=' PKGBUILD | awk -F= '{print $2}' | paste -sd.)
           PKGREL_VER=$(grep -E '^pkgrel=' PKGBUILD | head -n1 | awk -F= '{print $2}')
-          if ls "/storage/linux-base-${UPSTREAM_VER}-${PKGREL_VER}-"*.pkg.tar.zst 1> /dev/null 2>&1; then
-            echo "GUNCEL: linux-base (${UPSTREAM_VER}-${PKGREL_VER})"
+          RELEASE_TAG="linux-base-${UPSTREAM_VER}-${PKGREL_VER}-${{ matrix.arch }}"
+
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "GUNCEL: $RELEASE_TAG zaten mevcut."
             exit 0
           fi
 
@@ -78,33 +80,11 @@ jobs:
             exit 1
           fi
 
-          git config --global user.name "breakc"
-          git config --global user.email "comp@base-os.vercel.app"
+          gh release create "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "linux-base ${UPSTREAM_VER}-${PKGREL_VER} (${{ matrix.arch }})" \
+            --notes "CachyOS BORE + Clang ThinLTO + BBRv3 + 1000Hz (${{ matrix.arch }})"
 
-          cd /storage
-          git lfs install
-          git lfs track "*.pkg.tar.zst"
-
-          rm -f /storage/*.pkg.tar.zst
-          cp -f /out/*.pkg.tar.zst /storage/
-
-          ls -lh /storage/*.pkg.tar.zst
-
-          rm -f "base-${{ matrix.arch }}.db"* "base-${{ matrix.arch }}.files"*
-          repo-add -R "base-${{ matrix.arch }}.db.tar.gz" /storage/*.pkg.tar.zst
-
-          cp -f "base-${{ matrix.arch }}.db.tar.gz" "base-${{ matrix.arch }}.db"
-          cp -f "base-${{ matrix.arch }}.files.tar.gz" "base-${{ matrix.arch }}.files"
-
-          git add .gitattributes .
-          if git diff --cached --quiet; then
-            echo "Degisiklik yok, commit atlandi."
-            exit 0
-          fi
-
-          git commit -m "Update linux-base kernel (${{ matrix.arch }}) via breakc"
-
-          for i in {1..5}; do
-            git pull --rebase origin main && git push origin main && break
-            sleep 3
-          done
+          gh release upload "$RELEASE_TAG" /out/*.pkg.tar.zst \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber
